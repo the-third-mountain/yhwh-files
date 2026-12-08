@@ -55,6 +55,7 @@ public final class FilesActivity extends Activity {
     private static final int LINE = 0xff47565b;
 
     @FunctionalInterface private interface Operation { void run() throws IOException; }
+    @FunctionalInterface private interface ShellAction { void run(Shell shell) throws IOException; }
     @FunctionalInterface private interface Stroke { void draw(float[] shape); }
     @FunctionalInterface private interface NameAction { void save(String name); }
 
@@ -402,13 +403,16 @@ public final class FilesActivity extends Activity {
                     .create();
                 for (Actions.Action action : saved) {
                     LinearLayout row = new LinearLayout(this);
-                    Button run = control(String.join(" · ", action.names()), "Run " + action.name(), () -> {
+                    String label = action.label();
+                    Button run = control(label, "Run " + label, () -> {
                         dialog.dismiss();
-                        runAction(action.name());
+                        runShell(shell -> shell.run(action));
                     });
+                    run.setSingleLine(true);
+                    run.setEllipsize(android.text.TextUtils.TruncateAt.END);
                     run.setGravity(Gravity.CENTER_VERTICAL | Gravity.LEFT);
                     row.addView(run, new LinearLayout.LayoutParams(0, dp(48), 1));
-                    row.addView(control("Edit", "Edit " + action.name(), () -> {
+                    row.addView(control("Edit", "Edit " + label, () -> {
                         dialog.dismiss();
                         editAction(action, String.join(" ", action.names()), action.script(), action.mark());
                     }), new LinearLayout.LayoutParams(dp(70), dp(48)));
@@ -434,7 +438,7 @@ public final class FilesActivity extends Activity {
         closeGlass(false);
         LinearLayout form = column();
         form.setPadding(dp(20), dp(2), dp(20), dp(4));
-        EditText name = input("Name or short aliases", names);
+        EditText name = input(mark == null ? "Name or short aliases" : "Optional typed names", names);
         name.setSingleLine(true);
         EditText body = input("cd '/Folder'", script);
         body.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE
@@ -453,9 +457,9 @@ public final class FilesActivity extends Activity {
             .setTitle("#!").setView(scroll).setNegativeButton("Cancel", null)
             .setPositiveButton("Save", null);
         if (previous != null) builder.setNeutralButton("Delete", (dialog, index) ->
-            new AlertDialog.Builder(this).setMessage("Delete " + previous.name() + " from bin?")
+            new AlertDialog.Builder(this).setMessage("Delete " + previous.label() + " from bin?")
                 .setNegativeButton("Cancel", null)
-                .setPositiveButton("Delete", (confirm, option) -> submit(() -> actions.remove(previous.name())))
+                .setPositiveButton("Delete", (confirm, option) -> submit(() -> actions.remove(previous.id())))
                 .show());
         AlertDialog dialog = builder.create();
         Button remember = control(mark == null ? "𐤔  Train gesture" : "𐤔  Retrain gesture",
@@ -477,7 +481,7 @@ public final class FilesActivity extends Activity {
             String savedNames = name.getText().toString(), savedScript = body.getText().toString();
             submit(() -> {
                 try {
-                    actions.save(previous == null ? null : previous.name(), savedNames, savedScript, mark);
+                    actions.save(previous == null ? null : previous.id(), savedNames, savedScript, mark);
                     ui(() -> {
                         dialog.dismiss();
                         notice("Saved in bin.");
@@ -635,7 +639,7 @@ public final class FilesActivity extends Activity {
             Gesture.Match match = Gesture.match(gesture, actions.list());
             if (match.ambiguous()) notice("Two gestures match. Try again.");
             else if (match.action() == null) notice("No matching gesture. Train one with +.");
-            else runAction(match.action().name());
+            else runShell(shell -> shell.run(match.action()));
         } catch (IOException error) {
             notice(error.getMessage());
         }
@@ -659,11 +663,15 @@ public final class FilesActivity extends Activity {
     private void runAction(String text) {
         String script = text.trim();
         if (script.isEmpty()) return;
+        runShell(shell -> shell.run(script));
+    }
+
+    private void runShell(ShellAction action) {
         closeGlass(false);
         Storage.Entry here = directory;
         if (here == null) return;
         Output output = new Output();
-        submit(() -> new Shell(storage, actions, output, here).run(script), output::openControl);
+        submit(() -> action.run(new Shell(storage, actions, output, here)), output::openControl);
     }
 
     private boolean confirmDelete(List<Storage.Entry> items) throws IOException {

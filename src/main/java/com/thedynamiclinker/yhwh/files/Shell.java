@@ -52,6 +52,10 @@ final class Shell {
         execute(script, actions.list(), new HashSet<>());
     }
 
+    void run(Actions.Action action) throws IOException {
+        execute(action.script(), actions.list(), new HashSet<>(Collections.singleton(action.id())));
+    }
+
     private void execute(String script, List<Actions.Action> available, Set<String> running) throws IOException {
         for (List<List<String>> commands : parse(script)) {
             Source source = null;
@@ -159,13 +163,13 @@ final class Shell {
                 }
                 if (alias == null) throw new IOException("No action named " + command + ".");
                 if (!args.isEmpty()) throw new IOException("Run " + command + " by itself.");
-                if (running.size() >= 32 || !running.add(alias.name())) {
+                if (running.size() >= 32 || !running.add(alias.id())) {
                     throw new IOException("An action calls itself: " + command);
                 }
                 try {
                     execute(alias.script(), available, running);
                 } finally {
-                    running.remove(alias.name());
+                    running.remove(alias.id());
                 }
         }
     }
