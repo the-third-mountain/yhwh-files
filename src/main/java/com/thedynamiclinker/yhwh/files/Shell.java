@@ -23,7 +23,7 @@ final class Shell {
         void add(Storage.Entry file);
         void end();
         void output(String message);
-        void open(Storage.Entry file);
+        void open(Storage.Entry file) throws IOException;
         boolean confirmDelete(List<Storage.Entry> files) throws IOException;
         void controls(String action);
     }

@@ -1,0 +1,4 @@
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@color/yhwh_launcher_background" />
+    <foreground android:drawable="@drawable/yhwh_files_paleo_mark" />
+</adaptive-icon>

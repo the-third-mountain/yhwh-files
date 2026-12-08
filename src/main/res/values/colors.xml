@@ -1,0 +1,8 @@
+<resources>
+    <color name="files_paper">#2F383E</color>
+    <color name="files_bar">#252D32</color>
+    <color name="files_ink">#E0D3B5</color>
+    <color name="files_muted">#B7B19D</color>
+    <color name="files_accent">#A7C080</color>
+    <color name="files_tile">#343F44</color>
+</resources>

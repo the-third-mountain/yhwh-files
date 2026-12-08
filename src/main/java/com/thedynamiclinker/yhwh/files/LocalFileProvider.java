@@ -11,21 +11,27 @@ import android.provider.OpenableColumns;
 import java.io.File;
 import java.io.FileNotFoundException;
 import java.io.IOException;
+import java.util.List;
 
 public final class LocalFileProvider extends ContentProvider {
     static final String AUTHORITY = "com.thedynamiclinker.yhwh.files.open";
 
-    static Uri uri(File file, File root) {
-        return new Uri.Builder().scheme("content").authority(AUTHORITY)
-            .appendPath(file.getAbsolutePath().substring(root.getAbsolutePath().length() + 1))
-            .build();
+    static Uri uri(File file, File root, boolean phone) {
+        Uri.Builder builder = new Uri.Builder().scheme("content").authority(AUTHORITY);
+        if (phone) builder.appendPath("phone");
+        return builder.appendPath(file.getAbsolutePath().substring(root.getAbsolutePath().length() + 1)).build();
     }
 
     private File resolve(Uri uri) throws FileNotFoundException {
         try {
-            File root = new File(getContext().getFilesDir(), "Files").getCanonicalFile();
+            List<String> segments = uri.getPathSegments();
+            File root;
+            if (segments.size() == 1) root = new File(getContext().getFilesDir(), "Files");
+            else if (segments.size() == 2 && segments.get(0).equals("phone") && PhoneStorage.hasAccess(getContext())) {
+                root = PhoneStorage.root();
+            } else throw new FileNotFoundException();
+            root = root.getCanonicalFile();
             String path = uri.getLastPathSegment();
-            if (path == null) throw new FileNotFoundException();
             File file = new File(root, path).getCanonicalFile();
             if (!file.getPath().startsWith(root.getPath() + File.separator) || !file.isFile()) {
                 throw new FileNotFoundException();
