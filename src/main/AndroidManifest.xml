@@ -1,0 +1,23 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application
+        android:allowBackup="false"
+        android:enableOnBackInvokedCallback="false"
+        android:icon="@drawable/ic_files"
+        android:label="YHWH Files"
+        android:theme="@style/FilesTheme">
+        <provider
+            android:name=".LocalFileProvider"
+            android:authorities="com.thedynamiclinker.yhwh.files.open"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+        <activity
+            android:name=".FilesActivity"
+            android:exported="true"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

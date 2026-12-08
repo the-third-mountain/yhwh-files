@@ -1,0 +1,13 @@
+<resources>
+    <style name="FilesTheme" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:windowBackground">#2D353B</item>
+        <item name="android:statusBarColor">#252D32</item>
+        <item name="android:navigationBarColor">#252D32</item>
+        <item name="android:colorAccent">#A7C080</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:colorBackgroundFloating">#343F44</item>
+        <item name="android:textColorPrimary">#D3C6AA</item>
+        <item name="android:textColorSecondary">#A59F8A</item>
+    </style>
+</resources>
