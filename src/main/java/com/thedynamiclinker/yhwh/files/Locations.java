@@ -37,6 +37,18 @@ final class Locations {
             return phone == other.phone && java.util.Objects.equals(tree, other.tree) && path.equals(other.path);
         }
 
+        boolean inside(Location folder) {
+            return phone == folder.phone && java.util.Objects.equals(tree, folder.tree)
+                && path.size() >= folder.path.size() && path.subList(0, folder.path.size()).equals(folder.path);
+        }
+
+        Location remap(Location original, Location target) {
+            if (!inside(original)) return this;
+            List<String> destination = new ArrayList<>(target.path);
+            destination.addAll(path.subList(original.path.size(), path.size()));
+            return new Location(target.tree, destination, target.title, target.phone);
+        }
+
         JSONObject toJson() throws JSONException {
             JSONObject json = new JSONObject();
             if (tree != null) json.put("tree", tree.toString());
@@ -104,11 +116,7 @@ final class Locations {
         for (String key : new String[] { SAVED, RECENT }) {
             List<Location> entries = read(key);
             for (int i = 0; i < entries.size(); i++) {
-                Location current = entries.get(i);
-                if (!inside(current, original)) continue;
-                List<String> destination = new ArrayList<>(target.path());
-                destination.addAll(current.path().subList(original.path().size(), current.path().size()));
-                entries.set(i, new Location(target.tree(), destination, target.title(), target.phone()));
+                entries.set(i, entries.get(i).remap(original, target));
             }
             save(key, entries);
         }
@@ -117,15 +125,9 @@ final class Locations {
     void removeTree(Location deleted) {
         for (String key : new String[] { SAVED, RECENT }) {
             List<Location> entries = read(key);
-            entries.removeIf(current -> inside(current, deleted));
+            entries.removeIf(current -> current.inside(deleted));
             save(key, entries);
         }
-    }
-
-    private boolean inside(Location current, Location folder) {
-        return current.phone() == folder.phone() && java.util.Objects.equals(current.tree(), folder.tree())
-            && current.path().size() >= folder.path().size()
-            && current.path().subList(0, folder.path().size()).equals(folder.path());
     }
 
     private void save(String key, List<Location> locations) {

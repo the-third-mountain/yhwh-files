@@ -30,6 +30,7 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
+import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.AbsListView;
@@ -49,6 +50,7 @@ import android.widget.Toast;
 
 import java.io.IOException;
 import java.text.DateFormat;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -77,6 +79,9 @@ public final class FilesActivity extends Activity {
     @FunctionalInterface private interface FileOperation { void run(Storage.Entry entry) throws IOException; }
 
     private enum Section { BROWSE, PLACES, RECENT }
+
+    private record DirectoryState(ArrayDeque<Locations.Location> back,
+                                  ArrayDeque<Locations.Location> forward, Locations.Location bookmark) {}
 
     private enum Sort {
         NAME("Name"),
@@ -127,6 +132,8 @@ public final class FilesActivity extends Activity {
     private final ArrayList<Storage.Entry> files = new ArrayList<>();
     private final LinkedHashMap<String, Storage.Entry> selected = new LinkedHashMap<>();
     private final ArrayList<PointF> points = new ArrayList<>();
+    private final ArrayDeque<Locations.Location> backFolders = new ArrayDeque<>();
+    private final ArrayDeque<Locations.Location> forwardFolders = new ArrayDeque<>();
     private SharedPreferences prefs;
     private Storage storage;
     private Thumbnails thumbnails;
@@ -134,6 +141,7 @@ public final class FilesActivity extends Activity {
     private Locations locations;
     private Actions actions;
     private Storage.Entry directory;
+    private Locations.Location bookmark;
     private List<Storage.Entry> clipboard = Collections.emptyList();
     private Section section = Section.BROWSE;
     private Sort sort;
@@ -165,6 +173,13 @@ public final class FilesActivity extends Activity {
     private Button create;
     private Runnable pendingPickerResult;
     private LinearLayout toolbar;
+    private LinearLayout directoryControls;
+    private Button backFolder;
+    private Button forwardFolder;
+    private Button parentFolder;
+    private Button homeFolder;
+    private Button bookmarkFolder;
+    private Button rootFolder;
     private LinearLayout crumbs;
     private HorizontalScrollView pathScroll;
     private LinearLayout searchBar;
@@ -181,7 +196,7 @@ public final class FilesActivity extends Activity {
     private DrawSurface drawSurface;
     private Gallery gallery;
 
-    @Override public void onCreate(Bundle state) {
+    @Override @SuppressWarnings("deprecation") public void onCreate(Bundle state) {
         super.onCreate(state);
         getWindow().setStatusBarColor(BAR);
         getWindow().setNavigationBarColor(BAR);
@@ -200,8 +215,17 @@ public final class FilesActivity extends Activity {
         storage = new Storage(this);
         locations = new Locations(prefs);
         actions = new Actions(getFilesDir());
+        if (getLastNonConfigurationInstance() instanceof DirectoryState history) {
+            backFolders.addAll(history.back());
+            forwardFolders.addAll(history.forward());
+            bookmark = history.bookmark();
+        }
         buildScreen();
         submit(this::restoreStartingFolder);
+    }
+
+    @Override @SuppressWarnings("deprecation") public Object onRetainNonConfigurationInstance() {
+        return new DirectoryState(backFolders, forwardFolders, bookmark);
     }
 
     @Override protected void onPostResume() {
@@ -233,6 +257,17 @@ public final class FilesActivity extends Activity {
             }
         }
         loadDirectory(storage.privateRoot());
+    }
+
+    private Storage.Entry homeDirectory() throws IOException {
+        if (PhoneStorage.hasAccess(this) && PhoneStorage.available()) {
+            try {
+                return storage.phoneRoot();
+            } catch (IOException | SecurityException ignored) {
+                // Fall back to app files if storage was disconnected.
+            }
+        }
+        return storage.privateRoot();
     }
 
     private void buildScreen() {
@@ -287,6 +322,19 @@ public final class FilesActivity extends Activity {
                 results.clear();
                 if (searching) refreshItems(true);
             }
+        });
+
+        directoryControls = horizontal(12);
+        directoryControls.setBackgroundColor(BAR);
+        screen.addView(directoryControls, new LinearLayout.LayoutParams(-1, dp(48)));
+        backFolder = directoryControl("一", "Back", () -> stepDirectory(false));
+        forwardFolder = directoryControl("十", "Forward", () -> stepDirectory(true));
+        parentFolder = directoryControl("..", "Parent folder", this::openParentFolder);
+        homeFolder = directoryControl("～", "Home folder", () -> submit(() -> loadDirectory(homeDirectory())));
+        bookmarkFolder = directoryControl("＠", "Go to working bookmark", this::openBookmark);
+        rootFolder = directoryControl("/", "Root folder", () -> {
+            Storage.Entry here = directory;
+            if (here != null) submit(() -> loadDirectory(here.root()));
         });
 
         pathScroll = new HorizontalScrollView(this);
@@ -397,6 +445,14 @@ public final class FilesActivity extends Activity {
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(dp(padding), 0, dp(padding), 0);
         return row;
+    }
+
+    private Button directoryControl(String glyph, String description, Runnable action) {
+        Button button = control(glyph, description, action);
+        button.setTextSize(21);
+        button.setPadding(0, 0, 0, 0);
+        directoryControls.addView(button, new LinearLayout.LayoutParams(0, -1, 1));
+        return button;
     }
 
     private void addSectionButton(Section target, String name) {
@@ -555,11 +611,23 @@ public final class FilesActivity extends Activity {
     }
 
     private void loadDirectory(Storage.Entry target) throws IOException {
+        loadDirectory(target, () -> {
+            if (directory == null) return;
+            Locations.Location current = Locations.Location.from(directory);
+            if (current.samePath(Locations.Location.from(target))) return;
+            backFolders.addFirst(current);
+            forwardFolders.clear();
+        });
+    }
+
+    private void loadDirectory(Storage.Entry target, Runnable recordVisit) throws IOException {
         List<Storage.Entry> entries = storage.list(target);
         boolean remember = canRemember(target);
         ui(() -> {
             boolean sameFolder = directory != null && directory.key().equals(target.key());
+            recordVisit.run();
             directory = target;
+            if (bookmark == null) bookmark = Locations.Location.from(target);
             if (!sameFolder || section != Section.BROWSE) clearSearchState();
             section = Section.BROWSE;
             shellResults = false;
@@ -574,6 +642,72 @@ public final class FilesActivity extends Activity {
         });
     }
 
+    private void stepDirectory(boolean forward) {
+        ArrayDeque<Locations.Location> source = forward ? forwardFolders : backFolders;
+        ArrayDeque<Locations.Location> destination = forward ? backFolders : forwardFolders;
+        if (directory == null || source.isEmpty() || busy) return;
+        Locations.Location current = Locations.Location.from(directory);
+        List<Locations.Location> candidates = new ArrayList<>(source);
+        submit(() -> {
+            for (int index = 0; index < candidates.size(); index++) {
+                Locations.Location location = candidates.get(index);
+                if (location.samePath(current)) continue;
+                try {
+                    int crossed = index + 1;
+                    loadDirectory(storage.restore(location), () -> {
+                        for (int visited = 0; visited < crossed; visited++) source.removeFirst();
+                        destination.addFirst(current);
+                    });
+                    return;
+                } catch (IOException | SecurityException ignored) {
+                    // The folder may have moved or lost its storage grant.
+                }
+            }
+            ui(() -> {
+                source.clear();
+                notice("No available folders in that direction.");
+            });
+        });
+    }
+
+    private void openParentFolder() {
+        Storage.Entry parent = directory == null ? null : directory.parent();
+        if (parent != null) submit(() -> loadDirectory(parent));
+    }
+
+    private void openBookmark() {
+        Locations.Location target = bookmark;
+        if (target != null) submit(() -> loadDirectory(storage.restore(target)));
+    }
+
+    private void remapLocations(Storage.Entry from, Storage.Entry to) {
+        Locations.Location original = Locations.Location.from(from);
+        Locations.Location target = Locations.Location.from(to);
+        locations.move(original, target);
+        if (bookmark != null) bookmark = bookmark.remap(original, target);
+        for (ArrayDeque<Locations.Location> history : List.of(backFolders, forwardFolders)) {
+            int count = history.size();
+            for (int index = 0; index < count; index++) {
+                history.addLast(history.removeFirst().remap(original, target));
+            }
+        }
+    }
+
+    private void refreshDirectoryControls() {
+        directoryControls.setVisibility(section == Section.BROWSE ? View.VISIBLE : View.GONE);
+        enableDirectoryControl(backFolder, !backFolders.isEmpty());
+        enableDirectoryControl(forwardFolder, !forwardFolders.isEmpty());
+        enableDirectoryControl(parentFolder, directory != null && directory.parent() != null);
+        enableDirectoryControl(homeFolder, directory != null);
+        enableDirectoryControl(bookmarkFolder, bookmark != null);
+        enableDirectoryControl(rootFolder, directory != null);
+    }
+
+    private void enableDirectoryControl(Button button, boolean available) {
+        button.setEnabled(available && !busy);
+        button.setAlpha(button.isEnabled() ? 1f : 0.45f);
+    }
+
     private void refreshLocation() {
         boolean browsing = section == Section.BROWSE;
         toolbar.setVisibility(searching ? View.GONE : View.VISIBLE);
@@ -584,6 +718,7 @@ public final class FilesActivity extends Activity {
         searchMode.setVisibility(browsing ? View.VISIBLE : View.GONE);
         more.setVisibility(browsing ? View.VISIBLE : View.GONE);
         create.setVisibility(browsing ? View.VISIBLE : View.GONE);
+        refreshDirectoryControls();
         up.setVisibility(browsing && directory != null
             && (directory.parent() != null || shellResults) ? View.VISIBLE : View.GONE);
         folderLabel.setText(switch (section) {
@@ -846,7 +981,8 @@ public final class FilesActivity extends Activity {
         String saveLabel = saved ? "Remove from Places" : "Save folder to Places";
         boolean showPlaces = here.appRoot() || (here.parent() == null && here.onPhone())
             || (!saved && !canRemember(here));
-        String[] options = { showPlaces ? "Places" : saveLabel, "Phone storage", "Refresh", "Tools" };
+        String[] options = { showPlaces ? "Places" : saveLabel, "Phone storage", "Refresh", "Tools",
+            "Set @ to this folder" };
         new AlertDialog.Builder(this).setTitle(here.name()).setItems(options, (dialog, item) -> {
                 switch (item) {
                     case 0:
@@ -861,6 +997,11 @@ public final class FilesActivity extends Activity {
                     case 1: openPhoneStorage(); break;
                     case 2: submit(() -> loadDirectory(here)); break;
                     case 3: toolsMenu(); break;
+                    case 4:
+                        bookmark = place;
+                        refreshDirectoryControls();
+                        notice("Working bookmark set to " + here.name() + ".");
+                        break;
                 }
             }).show();
     }
@@ -942,11 +1083,7 @@ public final class FilesActivity extends Activity {
         askName("Rename", file.name(), name -> submit(() -> {
             Storage.Entry renamed = storage.rename(file, name);
             loadDirectory(here);
-            ui(() -> {
-                Locations.Location before = Locations.Location.from(file);
-                Locations.Location after = Locations.Location.from(renamed);
-                locations.move(before, after);
-            });
+            ui(() -> remapLocations(file, renamed));
         }));
     }
 
@@ -1076,7 +1213,7 @@ public final class FilesActivity extends Activity {
             String name = move && sameFolder ? entry.name()
                 : storage.availableName(here, entry.name(), entry.folder());
             Storage.Entry relocated = storage.transfer(entry, here, name, move);
-            if (move) ui(() -> locations.move(Locations.Location.from(entry), Locations.Location.from(relocated)));
+            if (move) ui(() -> remapLocations(entry, relocated));
         }, move);
     }
 
@@ -1556,6 +1693,7 @@ public final class FilesActivity extends Activity {
         if (busy || isFinishing()) return;
         busy = true;
         progress.setVisibility(View.VISIBLE);
+        refreshDirectoryControls();
         work.execute(() -> {
             boolean success = false;
             try {
@@ -1568,6 +1706,7 @@ public final class FilesActivity extends Activity {
                 ui(() -> {
                     busy = false;
                     progress.setVisibility(View.INVISIBLE);
+                    refreshDirectoryControls();
                     refreshItems(false);
                     Runnable pickerResult = pendingPickerResult;
                     pendingPickerResult = null;
@@ -1586,6 +1725,7 @@ public final class FilesActivity extends Activity {
 
     @Override public boolean dispatchKeyEvent(KeyEvent event) {
         if (overlay == null && event.getAction() == KeyEvent.ACTION_DOWN) {
+            if (handleDirectoryShortcut(event)) return true;
             if (searching && search.hasFocus()) return super.dispatchKeyEvent(event);
             if (section == Section.BROWSE && event.isCtrlPressed() && event.getKeyCode() == KeyEvent.KEYCODE_F) {
                 startSearch();
@@ -1617,6 +1757,80 @@ public final class FilesActivity extends Activity {
             return true;
         }
         return super.dispatchKeyEvent(event);
+    }
+
+    private boolean handleDirectoryShortcut(KeyEvent event) {
+        if (section != Section.BROWSE || directory == null) return false;
+        int key = event.getKeyCode();
+        if (event.hasNoModifiers() && key == KeyEvent.KEYCODE_DEL && !(getCurrentFocus() instanceof EditText)) {
+            stepDirectory(false);
+            return true;
+        }
+        if (event.hasModifiers(KeyEvent.META_CTRL_ON) && key == KeyEvent.KEYCODE_L) {
+            editLocation();
+            return true;
+        }
+        if (!event.hasModifiers(KeyEvent.META_ALT_ON)) return false;
+        switch (key) {
+            case KeyEvent.KEYCODE_DPAD_LEFT -> stepDirectory(false);
+            case KeyEvent.KEYCODE_DPAD_RIGHT -> stepDirectory(true);
+            case KeyEvent.KEYCODE_DPAD_UP -> openParentFolder();
+            case KeyEvent.KEYCODE_DPAD_DOWN -> openSelectedFolder();
+            case KeyEvent.KEYCODE_MOVE_HOME -> submit(() -> loadDirectory(homeDirectory()));
+            default -> { return false; }
+        }
+        return true;
+    }
+
+    private void openSelectedFolder() {
+        Storage.Entry target = null;
+        if (selected.size() == 1) target = selected.values().iterator().next();
+        else if (selected.isEmpty()) {
+            int position = grid.getSelectedItemPosition();
+            if (position >= 0 && position < files.size()) target = files.get(position);
+        }
+        if (target != null && target.folder() && !busy) openItem(target);
+    }
+
+    private void editLocation() {
+        if (busy) return;
+        Storage.Entry here = directory;
+        Locations.Location anchor = bookmark;
+        EditText field = input("Folder path", here.path());
+        field.setSingleLine();
+        field.setSelectAllOnFocus(true);
+        field.setImeOptions(EditorInfo.IME_ACTION_GO);
+        Runnable open = () -> {
+            String value = field.getText().toString();
+            if (value.isEmpty()) return;
+            submit(() -> {
+                Storage.Entry base = here;
+                String path = value;
+                if (value.equals("~") || value.startsWith("~/")) {
+                    base = homeDirectory();
+                    path = value.substring(1);
+                } else if (value.equals("@") || value.startsWith("@/")) {
+                    base = storage.restore(anchor);
+                    path = value.equals("@") ? "" : value.substring(2);
+                }
+                loadDirectory(storage.resolve(base, path));
+            });
+        };
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Go to folder").setView(field)
+            .setNegativeButton("Cancel", null).setPositiveButton("Go", (view, choice) -> open.run()).create();
+        field.setOnEditorActionListener((view, action, event) -> {
+            if (action != EditorInfo.IME_ACTION_GO && (event == null || event.getKeyCode() != KeyEvent.KEYCODE_ENTER)) {
+                return false;
+            }
+            if (event == null || event.getAction() == KeyEvent.ACTION_DOWN) {
+                open.run();
+                dialog.dismiss();
+            }
+            return true;
+        });
+        field.requestFocus();
+        dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
+        dialog.show();
     }
 
     private boolean goBack() {
